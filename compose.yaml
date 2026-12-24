@@ -1,0 +1,77 @@
+services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD in .env setzen}
+      VERWALTUNG_DB_PASSWORD: ${VERWALTUNG_DB_PASSWORD:?VERWALTUNG_DB_PASSWORD in .env setzen}
+      PFLEGEDOKU_DB_PASSWORD: ${PFLEGEDOKU_DB_PASSWORD:?PFLEGEDOKU_DB_PASSWORD in .env setzen}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./deploy/compose/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  verwaltung-api:
+    build:
+      context: .
+      dockerfile: deploy/compose/Dockerfile.backend
+      args:
+        APP: verwaltung
+    environment:
+      Database__Host: db
+      Database__Name: savary_verwaltung
+      Database__User: savary_verwaltung
+      Database__Password: ${VERWALTUNG_DB_PASSWORD:?VERWALTUNG_DB_PASSWORD in .env setzen}
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  pflegedoku-api:
+    build:
+      context: .
+      dockerfile: deploy/compose/Dockerfile.backend
+      args:
+        APP: pflegedoku
+    environment:
+      Database__Host: db
+      Database__Name: savary_pflegedoku
+      Database__User: savary_pflegedoku
+      Database__Password: ${PFLEGEDOKU_DB_PASSWORD:?PFLEGEDOKU_DB_PASSWORD in .env setzen}
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  verwaltung-web:
+    build:
+      context: .
+      dockerfile: deploy/compose/Dockerfile.web
+      args:
+        APP: verwaltung
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./apps/verwaltung/web/src:/app/apps/verwaltung/web/src:ro
+      - ./apps/verwaltung/web/index.html:/app/apps/verwaltung/web/index.html:ro
+
+  pflegedoku-web:
+    build:
+      context: .
+      dockerfile: deploy/compose/Dockerfile.web
+      args:
+        APP: pflegedoku
+    ports:
+      - "127.0.0.1:5174:5173"
+    volumes:
+      - ./apps/pflegedoku/web/src:/app/apps/pflegedoku/web/src:ro
+      - ./apps/pflegedoku/web/index.html:/app/apps/pflegedoku/web/index.html:ro
+
+volumes:
+  postgres_data:
