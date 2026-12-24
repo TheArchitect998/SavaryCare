@@ -1,0 +1,15 @@
+FROM node:26.15.1-alpine
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/verwaltung/web/package.json apps/verwaltung/web/package.json
+COPY apps/pflegedoku/web/package.json apps/pflegedoku/web/package.json
+RUN npm ci \
+    && mkdir -p apps/verwaltung/web/node_modules/.vite apps/pflegedoku/web/node_modules/.vite \
+    && chown -R node:node apps/verwaltung/web/node_modules apps/pflegedoku/web/node_modules
+COPY apps/verwaltung/web apps/verwaltung/web
+COPY apps/pflegedoku/web apps/pflegedoku/web
+ARG APP
+ENV APP_NAME=$APP
+USER node
+EXPOSE 5173
+CMD ["sh", "-c", "npm run dev --workspace \"@savary/$APP_NAME\" -- --host 0.0.0.0"]

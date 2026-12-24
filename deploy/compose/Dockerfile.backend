@@ -1,0 +1,15 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
+WORKDIR /src
+COPY . .
+ARG APP
+RUN case "$APP" in verwaltung) project=Verwaltung ;; pflegedoku) project=Pflegedoku ;; *) exit 1 ;; esac \
+    && dotnet publish "apps/$APP/backend/$project.csproj" -c Release -o /out -p:RestoreLockedMode=true
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16
+WORKDIR /app
+COPY --from=build /out .
+ARG APP
+ENV APP_NAME=$APP
+USER $APP_UID
+EXPOSE 8080
+ENTRYPOINT ["sh", "-c", "case \"$APP_NAME\" in verwaltung) exec dotnet Verwaltung.dll ;; pflegedoku) exec dotnet Pflegedoku.dll ;; *) exit 1 ;; esac"]
