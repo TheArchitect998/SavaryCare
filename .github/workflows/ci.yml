@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build und Tests (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      COMPOSE_PROJECT_NAME: savary-ci
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Runner-Architektur prüfen
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) echo "Runner-Architektur stimmt nicht mit der Matrix überein." >&2; exit 1 ;;
+          esac
+          test "$(docker version --format '{{.Server.Arch}}')" = "$EXPECTED_ARCH"
+
+      - name: .NET SDK einrichten
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+
+      - name: Backends bauen und testen
+        run: |
+          dotnet test tests/verwaltung/Verwaltung.Tests.csproj -c Release -p:RestoreLockedMode=true
+          dotnet test tests/pflegedoku/Pflegedoku.Tests.csproj -c Release -p:RestoreLockedMode=true
+
+      - name: Frontends bauen und testen
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+      - name: Temporäre Datenbankpasswörter erzeugen
+        id: credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in POSTGRES_PASSWORD VERWALTUNG_DB_PASSWORD PFLEGEDOKU_DB_PASSWORD; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
+
+      - name: Compose-Images bauen und Dienste starten
+        run: docker compose up --build -d
+
+      - name: Image-Architektur prüfen
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for service in verwaltung-api pflegedoku-api verwaltung-web pflegedoku-web; do
+            actual="$(docker image inspect "$COMPOSE_PROJECT_NAME-$service" --format '{{.Os}}/{{.Architecture}}')"
+            if [ "$actual" != "linux/$EXPECTED_ARCH" ]; then
+              echo "Unerwartete Image-Architektur für $service: $actual" >&2
+              exit 1
+            fi
+          done
+
+      - name: Compose-Integration prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          for port in 8081 8082; do
+            ready=false
+            for attempt in {1..60}; do
+              if curl --fail --silent "http://127.0.0.1:$port/health/ready" > /dev/null; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != true ]; then
+              echo "API auf Port $port wurde nicht bereit." >&2
+              exit 1
+            fi
+          done
+          for port in 5173 5174; do
+            ready=false
+            for attempt in {1..60}; do
+              if curl --fail --silent "http://127.0.0.1:$port/" > /dev/null; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != true ]; then
+              echo "Frontend auf Port $port wurde nicht bereit." >&2
+              exit 1
+            fi
+          done
+          sh tests/integration/verify-compose.sh
+
+      - name: Compose-Testumgebung entfernen
+        if: ${{ always() && steps.credentials.outcome == 'success' }}
+        run: docker compose down --volumes

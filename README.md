@@ -100,6 +100,24 @@ die Endpunkte und die gegenseitige Datenbanktrennung.
 Die Auswahl und Grenzen des Grundgerüsts stehen in der
 [Architekturentscheidung](docs/architecture/0001-grundgeruest.md).
 
+### Automatische Prüfungen
+
+Der [CI-Workflow](.github/workflows/ci.yml) startet bei Pull Requests und
+Pushes auf `main`. Er baut und testet beide Backends und Frontends auf
+nativen GitHub-Runnern für `linux/amd64` und `linux/arm64`. Auf beiden
+Architekturen baut er die vier Anwendungsimages, startet sie mit PostgreSQL
+und führt die Compose-Integrationsprüfung aus. Die Datenbankpasswörter werden
+für jeden Lauf zufällig erzeugt; Images werden nicht veröffentlicht.
+
+Die Integrationsprüfung prüft Health-Endpunkte, die Erreichbarkeit der
+Frontend-Startseiten der Vite-Entwicklungsserver und die Datenbanktrennung.
+Die mit `npm run build` erzeugten statischen Bundles werden gebaut, aber
+nicht ausgeliefert oder im Browser ausgeführt. Die Prüfung umfasst keine
+Bedienbarkeit oder Barrierefreiheit, keine Authentifizierung oder fachlichen
+Berechtigungen und keine Produktivbereitschaft. Das PostgreSQL-Image wird
+bezogen, nicht selbst gebaut. Ob beide Runner-Läufe tatsächlich erfolgreich
+waren, ist im jeweiligen GitHub-Actions-Lauf zu sehen.
+
 ## Lizenz
 
 Dieses Repository steht unter der Apache License, Version 2.0. Siehe
