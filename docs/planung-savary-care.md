@@ -73,12 +73,13 @@ Lizenz- und Datenschutzbedingungen der eingesetzten Werkzeuge vorab prüfen.
 
 ### Ausgangslage
 
-Die aktuelle Anwendung ist eine Flask-Anwendung mit SQLite, serverseitigen
-Templates, einem großen Anwendungsmodul und Docker-Bereitstellung für amd64 und
-arm64. Sie enthält bereits u. a. Pflegeeinträge, Medikamente, Vitalwerte,
-Anordnungen, Wunden, Rollen, Archivierung und Änderungshistorie. Die bisherige
-Dokumentation bezeichnet sie als Anwendung für ein vertrauenswürdiges Heimnetz;
-eine Freigabe für professionellen Betrieb ergibt sich daraus nicht.
+Der bisherige Prototyp (nicht Teil dieses Repositorys) ist eine Flask-Anwendung
+mit SQLite, serverseitigen Templates, einem großen Anwendungsmodul und
+Docker-Bereitstellung für amd64 und arm64. Er enthält bereits u. a.
+Pflegeeinträge, Medikamente, Vitalwerte, Anordnungen, Wunden, Rollen,
+Archivierung und Änderungshistorie. Die bisherige Dokumentation bezeichnet ihn
+als Anwendung für ein vertrauenswürdiges Heimnetz; eine Freigabe für
+professionellen Betrieb ergibt sich daraus nicht.
 
 ### Anforderungen aus der Praxis
 
