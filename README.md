@@ -19,8 +19,8 @@ in [`Logo/savary-care/README.md`](Logo/savary-care/README.md).
 
 ## Entwicklungsstatus
 
-Dieses Repository enthält ein technisches Grundgerüst für die lokale
-Entwicklung: zwei leere Weboberflächen, zwei APIs mit Health-Endpunkten
+Dieses Repository enthält einen technischen Prototyp als Grundgerüst für die
+lokale Entwicklung: zwei leere Weboberflächen, zwei APIs mit Health-Endpunkten
 (technischen Zustandsprüfungen) und getrennte PostgreSQL-Datenbanken.
 Anmeldung, Berechtigungen und Fachfunktionen sind **nicht** implementiert.
 Nicht für Patientendaten, den Pilot- oder Produktivbetrieb verwenden.
@@ -121,5 +121,5 @@ waren, ist im jeweiligen GitHub-Actions-Lauf zu sehen.
 ## Lizenz
 
 Dieses Repository steht unter der Apache License, Version 2.0. Siehe
-[LICENSE](LICENSE). Marken- und Namensrechte werden durch die Lizenz nicht
-automatisch übertragen.
+[LICENSE](LICENSE). Die Lizenz gewährt keine Markenrechte am Namen
+„Savary Care“ oder am Logo.
