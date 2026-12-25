@@ -74,7 +74,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in POSTGRES_PASSWORD VERWALTUNG_DB_PASSWORD PFLEGEDOKU_DB_PASSWORD; do
+          for name in POSTGRES_PASSWORD VERWALTUNG_DB_PASSWORD PFLEGEDOKU_DB_PASSWORD POCKET_ID_ENCRYPTION_KEY; do
             value="$(openssl rand -hex 32)"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
@@ -96,11 +96,28 @@ jobs:
               exit 1
             fi
           done
+          actual="$(docker image inspect "pocketid/pocket-id:v3.0.0" --format '{{.Os}}/{{.Architecture}}')"
+          if [ "$actual" != "linux/$EXPECTED_ARCH" ]; then
+            echo "Unerwartete Image-Architektur für pocket-id: $actual" >&2
+            exit 1
+          fi
 
       - name: Compose-Integration prüfen
         shell: bash
         run: |
           set -euo pipefail
+          pocket_ready=false
+          for attempt in {1..60}; do
+            if curl --fail --silent "http://127.0.0.1:1411/.well-known/openid-configuration" > /dev/null; then
+              pocket_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$pocket_ready" != true ]; then
+            echo "Pocket-ID-Dienst auf Port 1411 wurde nicht bereit." >&2
+            exit 1
+          fi
           for port in 8081 8082; do
             ready=false
             for attempt in {1..60}; do

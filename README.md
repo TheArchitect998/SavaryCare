@@ -21,7 +21,8 @@ in [`Logo/savary-care/README.md`](Logo/savary-care/README.md).
 
 Dieses Repository enthält einen technischen Prototyp als Grundgerüst für die
 lokale Entwicklung: zwei leere Weboberflächen, zwei APIs mit Health-Endpunkten
-(technischen Zustandsprüfungen) und getrennte PostgreSQL-Datenbanken.
+(technischen Zustandsprüfungen), getrennte PostgreSQL-Datenbanken und eine
+separate Pocket-ID-Testinstanz fuer die spaetere OIDC-Anmeldung.
 Anmeldung, Berechtigungen und Fachfunktionen sind **nicht** implementiert.
 Nicht für Patientendaten, den Pilot- oder Produktivbetrieb verwenden.
 
@@ -32,14 +33,18 @@ Herunterladen der Images und Abhängigkeiten. Die folgenden Befehle werden im
 Repository-Verzeichnis ausgeführt.
 
 1. `cp .env.example .env` ausführen und in `.env` drei unterschiedliche,
-   zufällig gewählte lokale Passwörter setzen. Die Datei nicht weitergeben
-   oder einchecken. Die Beispiele enthalten absichtlich keine Zugangsdaten.
+   zufällig gewählte lokale Datenbankpasswörter und einen zufällig gewählten
+   Pocket-ID-Verschlüsselungsschlüssel setzen. Der Schlüssel muss mindestens
+   16 Zeichen lang sein. Die Datei nicht weitergeben oder einchecken. Die
+   Beispiele enthalten absichtlich keine Zugangsdaten.
 2. `docker compose up --build` ausführen. Beim ersten Start werden die zwei
    Datenbanken und ihre Konten erstellt.
 3. Im Browser öffnen:
 
    - Verwaltung: <http://localhost:5173>
    - Pflegedoku: <http://localhost:5174>
+   - Pocket ID-Testinstanz: <http://localhost:1411>
+      - Ersteinrichtung (Admin anlegen): <http://localhost:1411/signup/setup>
 
 4. Mit `docker compose down` stoppen. Das Datenbankvolume bleibt erhalten.
    Änderungen an den Passwörtern in `.env` ändern keine bereits initialisierten
@@ -59,6 +64,7 @@ Entwicklungsumgebung ohne TLS, Anmeldung, Absicherung oder Backup-Konzept.
 | `POSTGRES_PASSWORD` | Passwort des lokalen PostgreSQL-Administratorkontos |
 | `VERWALTUNG_DB_PASSWORD` | Passwort des Datenbankkontos der Verwaltung |
 | `PFLEGEDOKU_DB_PASSWORD` | Passwort des Datenbankkontos der Pflegedoku |
+| `POCKET_ID_ENCRYPTION_KEY` | Verschlüsselungsschlüssel der separaten lokalen Pocket-ID-Testinstanz |
 
 Compose übergibt den APIs zusätzlich `Database__Host`, `Database__Name`,
 `Database__User` und `Database__Password`. Fehlende Werte verhindern den
@@ -72,6 +78,7 @@ auf die Datenbank der anderen.
 | Verwaltung | `http://localhost:8081/health/ready` | Eigene Datenbank erreichbar |
 | Pflegedoku | `http://localhost:8082/health/live` | Prozess antwortet |
 | Pflegedoku | `http://localhost:8082/health/ready` | Eigene Datenbank erreichbar |
+| Pocket ID | `http://localhost:1411/.well-known/openid-configuration` | Lokale OIDC-Discovery |
 
 Die Endpunkte sind ohne Anmeldung erreichbar und liefern keine fachlichen
 Daten; `ready` antwortet bei Datenbankausfall mit HTTP 503. Eine erfolgreiche

@@ -10,6 +10,9 @@ for port in 5173 5174; do
     curl --fail --silent --show-error "http://127.0.0.1:$port/" > /dev/null
 done
 
+curl --fail --silent --show-error "http://127.0.0.1:1411/.well-known/openid-configuration" |
+    grep -F '"issuer":"http://localhost:1411"' > /dev/null
+
 docker compose exec -T db sh -eu -c '
     check_connection() {
         PGPASSWORD="$1" psql -h 127.0.0.1 -U "$2" -d "$3" -v ON_ERROR_STOP=1 -c "SELECT 1" > /dev/null
