@@ -1,6 +1,6 @@
 # ADR 0002: OIDC-Anmeldung mit Pocket ID fuer die Entwicklung
 
-Status: Entwurf, fuer Schritt 1 freigegeben
+Status: Entwurf; Schritt 1 freigegeben, Schritt 2 umgesetzt
 
 ## Kontext
 
@@ -12,11 +12,16 @@ PKCE vor. Browser erhalten keine langlebigen Zugangstokens.
 Der produktive Identitaetsdienst ist noch nicht entschieden. Keycloak und
 Authentik sind weiter Kandidaten. Fuer die Entwicklung wird Pocket ID als
 separate Testinstanz benoetigt. Pocket ID wird nicht als Entscheidung fuer den
-Produktivbetrieb behandelt.
+Produktivbetrieb behandelt. Der Verwaltungs-Login und seine Callback-Routen
+liegen unter der Verwaltungs-Web-Origin `http://localhost:5173`; der
+Vite-Entwicklungsserver leitet `/auth` intern an das Verwaltungs-Backend
+weiter. Das Backend bekommt keinen eigenen Host-Port.
 
-Gemeinsame Arbeitsplaetze sind noch offen. Insbesondere Passkey-Bindung,
-Benutzerwechsel, Sitzungsdauer, Geratesperre und MFA fuer Pflegegeraete werden
-erst nach einem gesonderten Sicherheitskonzept entschieden.
+Gemeinsame Arbeitsplaetze sind noch offen. Die hier genannten Sitzungszeiten
+sind Entwicklungsstandardwerte und keine Festlegung fuer den Produktivbetrieb.
+Insbesondere Passkey-Bindung, Benutzerwechsel, produktive Sitzungsdauer,
+Geraetesperre und MFA fuer Pflegegeraete werden erst nach einem gesonderten
+Sicherheitskonzept entschieden.
 
 ## Entscheidung
 
@@ -30,8 +35,11 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
   Geraet werden deaktiviert; Benutzerregistrierung wird deaktiviert.
 - Die Pocket-ID-Oeffentlichkeitsadresse ist in der Entwicklungsumgebung
   `http://localhost:1411`. Diese Adresse ist der OIDC-Issuer.
-- Backends verwenden intern `http://pocket-id:1411` als
-  `INTERNAL_APP_URL`. HTTP wird nur fuer die Entwicklungsumgebung zugelassen.
+- Pocket ID erhaelt intern `http://pocket-id:1411` als `INTERNAL_APP_URL`.
+  Seine Discovery veroeffentlicht damit interne Server-Endpunkte fuer
+  Token- und Schluesselabrufe, waehrend Autorisierungs- und Logout-URLs die
+  browser-erreichbare `APP_URL` verwenden. HTTP wird nur fuer die
+  Entwicklungsumgebung zugelassen.
 - Issuer-Ermittlung ueber OIDC-Discovery wird aktiviert. Die Issuer-Pruefung
   wird nie abgeschaltet. Wenn der konfigurierte Issuer oder der in der
   Discovery-Dokumentation gemeldete Issuer nicht verifiziert werden kann,
@@ -49,10 +57,14 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
 - Der Cookie-Name ist je Anwendung eindeutig:
   `Savary.Verwaltung.Session` fuer Verwaltung und
   `Savary.Pflegedoku.Session` fuer Pflegedoku.
-- Der erste Umsetzungs-Commit fuer Verwaltung verwendet den
-  PostgreSQL-Server der Anwendung fuer den verteilten Sitzungs-Speicher.
-  Dazu wird eine eigene Sitzungstabelle in der Verwaltungsdatenbank verwendet
-  und ueber einen `IDistributedCache`-Adapter angebunden.
+- Die Verwaltung verwendet den PostgreSQL-Server der Anwendung als
+  Sitzungs-Speicher. Ein `ITicketStore` speichert die geschuetzten
+  Authentifizierungstickets in der eigenen Tabelle
+  `auth_session_tickets` der Verwaltungsdatenbank.
+- Das Authentifizierungs-Cookie `Savary.Verwaltung.Session` enthaelt nur einen
+  zufaelligen, undurchsichtigen Sitzungsschluessel. Identitaetsdaten und
+  OIDC-Tokens verbleiben im serverseitigen, mit ASP.NET-Core-Data-Protection
+  geschuetzten Ticket.
   Der Sitzungs-Speicher traegt keine Patienten- oder Fachdaten.
 - PostgreSQL wird gewaehlt, damit Sitzungsdaten eine Fachabgrenzung zur
   Pflegedoku-Datenbank behalten und bei einem Neustart des Verwaltungs-Backends
@@ -60,9 +72,25 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
   serverseitigen Sitzung abhaengig. Ein Neustart des PostgreSQL-Containers kann
   Sitzungen erhalten, wenn das Datenvolumen erhalten bleibt; das Loeschen des
   Datenvolumens macht diese Sitzungen ungueltig.
-- Die Sitzung wird nach Ablauf beziehungsweise nach expliziter Abmeldung
-  serverseitig geloescht. Ein Ablauf des Identitaetsdienstes wird beim
-  Login beziehungsweise bei der naechsten geprueften Serveraktion beruecksichtigt.
+- Die Leerlaufzeit betraegt standardmaessig 15 Minuten und wird bei Aktivitaet
+  verlaengert. Die absolute Hoechstdauer betraegt standardmaessig 8 Stunden ab
+  `auth_time` und wird durch Aktivitaet nicht verlaengert. Beide Werte sind in
+  Minuten ueber `VERWALTUNG_SESSION_IDLE_MINUTES` und
+  `VERWALTUNG_SESSION_MAXIMUM_MINUTES` konfigurierbar; die Hoechstdauer muss
+  mindestens so lang wie die Leerlaufzeit sein.
+- Jede neue Anmeldung fordert mit OIDC `prompt=login` und `max_age=0` eine
+  erneute Anmeldung an. Das Backend prueft den `auth_time`-Claim gegen den
+  Anmeldebeginn; fehlender oder veralteter `auth_time` wird abgelehnt. Eine
+  abgelaufene Verwaltungs-Sitzung startet keine automatische Anmeldung.
+- Pocket ID v3.0.0 verarbeitet `max_age` und liefert `auth_time`. Die
+  Nichtkonformitaet wurde in [Pocket-ID-Issue #1514](https://github.com/pocket-id/pocket-id/issues/1514)
+  erfasst und mit [Pull Request #1520](https://github.com/pocket-id/pocket-id/pull/1520)
+  behoben. Der Verwaltungs-Client muss zusaetzlich die Pocket-ID-Option
+  **Require re-authentication** aktiviert haben.
+- Abmeldung loescht zuerst die lokale Verwaltungs-Sitzung und leitet danach
+  ueber den standardisierten OIDC-`end_session_endpoint` zur Anbieterabmeldung.
+  Das Logout-Ziel nach der Anbieterabmeldung ist
+  `http://localhost:5173/auth/signout-callback-oidc`.
 - Der Sitzungs-Speicher ist kein Ersatz fuer Berechtigungspruefung. Rollen,
   Stationen und Patientenzuweisungen liegen weiterhin in der Savary Verwaltung.
 - Der Produktivbetrieb ist keine ueber diese ADR bereits entschiedene
@@ -73,8 +101,13 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
 ### CSRF und Abmeldung
 
 - Alle zustandsaendernden Anmeldungsrueckwege und insbesondere Abmeldung
-  werden mit serverseitigem Anti-Forgery-Schutz abgesichert.
-- Abmeldung erfolgt nur ueber `POST` und einen gueltigen Anti-Forgery-Token.
+  werden abgesichert. Der OIDC-Callback nutzt State-/Korrelations- und
+  Nonce-Pruefung; Abmeldung wird zusaetzlich mit Anti-Forgery-Schutz
+  abgesichert.
+- Ein Anti-Forgery-Token wird ueber `GET /auth/antiforgery-token` bereitgestellt
+  und beim Logout im Header `X-Savary-Antiforgery` uebermittelt.
+- Abmeldung erfolgt nur ueber `POST /auth/logout` und einen gueltigen
+  Anti-Forgery-Token.
   Der lokale Sessioneintrag wird geloescht, bevor der OIDC-Anbieter die
   Browser-Abmeldung beenden kann.
 - Der Browser erhaelt nach der Abmeldung kein neues authentifiziertes
@@ -112,19 +145,28 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
 
 ## Konsequenzen
 
-- Der erste Schritt beweist nur Anmeldung und Abmeldung in der Verwaltung.
+- Der zweite Schritt implementiert nur Anmeldung und Abmeldung in der
+  Verwaltung. Rollen, Fachfunktionen und eine Oberflaeche sind nicht enthalten.
 - Das Grundgeruest startet weiterhin ohne Fachfunktionen.
+- Die Callback-URL fuer den Pocket-ID-Client lautet
+  `http://localhost:5173/auth/signin-oidc`; die Logout-Callback-URL lautet
+  `http://localhost:5173/auth/signout-callback-oidc`. Beide Pfade werden vom
+  Verwaltungs-Web-Proxy an das Backend weitergeleitet.
+- Die Pocket-ID-Client-ID und das Client-Secret werden lokal in `.env`
+  hinterlegt. Das Secret wird nicht eingecheckt. Die Compose-Umgebung
+  veroeffentlicht den Verwaltungs-Backend-Port nicht.
 - Die lokale Pocket-ID-Datenbank, deren Verschluesselungsschluessel und der
   Data-Protection-Schluesselring werden separat persistent gespeichert.
 - Docker-Volume-Loeschungen machen Anmeldungen beziehungsweise Sitzungen
   ungueltig.
-- Die HTTP-Ausnahme gilt nur fuer Pocket ID und den lokalen Compose-Betrieb.
-  Produktivbetrieb und VPN brauchen TLS und eine freigegebene OIDC-Adressen.
-- Der virtuelle Playwright-Authenticator wird fuer Passkey-Tests verwendet,
-  sobald der Login umgesetzt wird. Dieser Schritt 1 enthält noch keinen
-  Browser-Login oder eine solche Providerkonfiguration in der Anwendung.
+- Die HTTP-Ausnahme gilt nur fuer lokale Compose-Verbindungen zum
+  Pocket-ID-Issuer und zum Verwaltungs-Backend. Produktivbetrieb und VPN
+  brauchen TLS und freigegebene OIDC-Adressen.
+- Der virtuelle Playwright-Authenticator kann fuer Passkey-Tests verwendet
+  werden. Eine echte Passkey-Anmeldung mit manuell angelegtem Pocket-ID-Client
+  ist nicht Teil der automatisierten CI-Pruefung.
 
-## Pruefplan des ersten Pull Requests
+## Pruefplan
 
 - Pocket-ID-Container startet auf amd64 und arm64.
 - Der gepinnte Image-Tag bleibt unveraendert.
@@ -133,6 +175,14 @@ erst nach einem gesonderten Sicherheitskonzept entschieden.
 - Die OIDC-Discovery meldet denselben verifizierten Issuer.
 - Pocket-ID-Verschluesselungsschluessel und Datenvolumen werden persistiert.
 - Health-, Frontend- und Datenbanktests bestehen weiterhin.
-- Noch nicht testbar: Playwright-Passkey-Anmeldung, Anti-Forgery-Logout,
-  Provider-Abmeldung und Session-Widerruf, weil dazu erst die Anwendungsschicht
-  im naechsten Schritt implementiert wird.
+- OIDC-Flow-Tests pruefen Authorization Code mit PKCE, State, Nonce,
+  Issuer, `auth_time`, Abbruch, Sitzungsablauf, Anti-Forgery-Logout und
+  Weiterleitung an den Provider-Endpunkt.
+- Die Compose-Pruefung kontrolliert Sitzungs-, Callback- und Anti-Forgery-
+  Endpunkte ueber die Verwaltungs-Web-Origin und dass der Verwaltungs-
+  Backend-Port nicht veroeffentlicht ist. OIDC-Redirect-Parameter pruefen
+  die .NET-Tests mit einem synthetischen Provider.
+- Eine echte Anmeldung benoetigt einen manuell eingerichteten Pocket-ID-Client
+  und Passkey und ist nicht Teil der automatisierten Pruefung.
+- Noch nicht in CI testbar: eine echte Passkey-Anmeldung mit einem in Pocket ID
+  manuell angelegten Client und dem virtuellen Playwright-Authenticator.

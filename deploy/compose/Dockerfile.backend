@@ -8,6 +8,8 @@ RUN case "$APP" in verwaltung) project=Verwaltung ;; pflegedoku) project=Pfleged
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16
 WORKDIR /app
 COPY --from=build /out .
+RUN mkdir -p /var/lib/savary/data-protection/verwaltung \
+    && chown -R $APP_UID:$APP_UID /var/lib/savary/data-protection
 ARG APP
 ENV APP_NAME=$APP
 USER $APP_UID
