@@ -1,4 +1,28 @@
 services:
+  pocket-id:
+    image: pocketid/pocket-id:v3.0.0
+    environment:
+      APP_URL: http://localhost:1411
+      INTERNAL_APP_URL: http://pocket-id:1411
+      ENCRYPTION_KEY: ${POCKET_ID_ENCRYPTION_KEY:?POCKET_ID_ENCRYPTION_KEY in .env setzen}
+      ALLOW_USER_SIGNUPS: disabled
+      EMAIL_LOGIN_CODES: disabled
+      DEVICE_LOGIN_ENABLED: "false"
+      WEBAUTHN_USER_VERIFICATION: required
+      WEBAUTHN_ALLOW_SYNCED_PASSKEYS: "true"
+      UI_CONFIG_DISABLED: "true"
+    ports:
+      - "127.0.0.1:1411:1411"
+    volumes:
+      - pocket_id_data:/app/data
+      - pocket_id_cache:/app/cache
+    healthcheck:
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   db:
     image: postgres:18.7
     environment:
@@ -75,3 +99,5 @@ services:
 
 volumes:
   postgres_data:
+  pocket_id_data:
+  pocket_id_cache:
