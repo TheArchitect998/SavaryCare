@@ -74,11 +74,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in POSTGRES_PASSWORD VERWALTUNG_DB_PASSWORD PFLEGEDOKU_DB_PASSWORD POCKET_ID_ENCRYPTION_KEY; do
+          for name in POSTGRES_PASSWORD VERWALTUNG_DB_PASSWORD PFLEGEDOKU_DB_PASSWORD POCKET_ID_ENCRYPTION_KEY VERWALTUNG_OIDC_CLIENT_SECRET; do
             value="$(openssl rand -hex 32)"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done
+          echo "VERWALTUNG_OIDC_CLIENT_ID=savary-ci-client" >> "$GITHUB_ENV"
 
       - name: Compose-Images bauen und Dienste starten
         run: docker compose up --build -d
@@ -118,7 +119,7 @@ jobs:
             echo "Pocket-ID-Dienst auf Port 1411 wurde nicht bereit." >&2
             exit 1
           fi
-          for port in 8081 8082; do
+          for port in 8082; do
             ready=false
             for attempt in {1..60}; do
               if curl --fail --silent "http://127.0.0.1:$port/health/ready" > /dev/null; then
@@ -132,6 +133,23 @@ jobs:
               exit 1
             fi
           done
+          ready=false
+          for attempt in {1..60}; do
+            if curl --fail --silent "http://localhost:5173/health/ready" > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "Verwaltungs-API ueber den Frontend-Proxy wurde nicht bereit." >&2
+            exit 1
+          fi
+          if ! docker compose config --format json |
+            python3 -c 'import json,sys; sys.exit(bool(json.load(sys.stdin)["services"]["verwaltung-api"].get("ports")))'; then
+            echo "Der Verwaltungs-Backend-Port darf nicht auf dem Host veroeffentlicht sein." >&2
+            exit 1
+          fi
           for port in 5173 5174; do
             ready=false
             for attempt in {1..60}; do

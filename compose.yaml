@@ -46,14 +46,24 @@ services:
       args:
         APP: verwaltung
     environment:
+      ASPNETCORE_ENVIRONMENT: Development
       Database__Host: db
       Database__Name: savary_verwaltung
       Database__User: savary_verwaltung
       Database__Password: ${VERWALTUNG_DB_PASSWORD:?VERWALTUNG_DB_PASSWORD in .env setzen}
-    ports:
-      - "127.0.0.1:8081:8080"
+      Authentication__Oidc__Issuer: http://localhost:1411
+      Authentication__Oidc__MetadataAddress: http://pocket-id:1411/.well-known/openid-configuration
+      Authentication__Oidc__ClientId: ${VERWALTUNG_OIDC_CLIENT_ID:-}
+      Authentication__Oidc__ClientSecret: ${VERWALTUNG_OIDC_CLIENT_SECRET:-}
+      Authentication__Session__IdleMinutes: ${VERWALTUNG_SESSION_IDLE_MINUTES:-15}
+      Authentication__Session__MaximumMinutes: ${VERWALTUNG_SESSION_MAXIMUM_MINUTES:-480}
+      DataProtection__KeyRingPath: /var/lib/savary/data-protection/verwaltung
+    volumes:
+      - verwaltung_data_protection:/var/lib/savary/data-protection/verwaltung
     depends_on:
       db:
+        condition: service_healthy
+      pocket-id:
         condition: service_healthy
 
   pflegedoku-api:
@@ -84,6 +94,9 @@ services:
     volumes:
       - ./apps/verwaltung/web/src:/app/apps/verwaltung/web/src:ro
       - ./apps/verwaltung/web/index.html:/app/apps/verwaltung/web/index.html:ro
+    depends_on:
+      verwaltung-api:
+        condition: service_started
 
   pflegedoku-web:
     build:
@@ -101,3 +114,4 @@ volumes:
   postgres_data:
   pocket_id_data:
   pocket_id_cache:
+  verwaltung_data_protection:

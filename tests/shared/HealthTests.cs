@@ -14,7 +14,11 @@ public class HealthTests
                     ["Database:Host"] = "127.0.0.1",
                     ["Database:Name"] = "unused",
                     ["Database:User"] = "unused",
-                    ["Database:Password"] = "unused"
+                    ["Database:Password"] = "unused",
+                    ["Authentication:Oidc:Issuer"] = "http://localhost:1411",
+                    ["Authentication:Oidc:MetadataAddress"] = "http://pocket-id:1411/.well-known/openid-configuration",
+                    ["Authentication:Oidc:ClientId"] = "test-client",
+                    ["Authentication:Oidc:ClientSecret"] = "test-client-secret"
                 })));
 
     [Fact]

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-for port in 8081 8082; do
-    curl --fail --silent --show-error "http://127.0.0.1:$port/health/live" > /dev/null
-    curl --fail --silent --show-error "http://127.0.0.1:$port/health/ready" > /dev/null
+for endpoint in "http://localhost:5173/health/live" "http://localhost:5173/health/ready" \
+    "http://127.0.0.1:8082/health/live" "http://127.0.0.1:8082/health/ready"; do
+    curl --fail --silent --show-error "$endpoint" > /dev/null
 done
 
 for port in 5173 5174; do
@@ -12,6 +12,35 @@ done
 
 curl --fail --silent --show-error "http://127.0.0.1:1411/.well-known/openid-configuration" |
     grep -F '"issuer":"http://localhost:1411"' > /dev/null
+curl --fail --silent --show-error "http://127.0.0.1:1411/.well-known/openid-configuration" |
+    grep -F '"end_session_endpoint"' > /dev/null
+
+session_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    "http://localhost:5173/auth/session")
+if [ "$session_status" != 401 ]; then
+    echo "Fehler: Eine Sitzung ohne Anmeldung muss ueber den Web-Proxy mit HTTP 401 enden." >&2
+    exit 1
+fi
+
+callback_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    "http://localhost:5173/auth/signin-oidc?error=access_denied&state=invalid")
+if [ "$callback_status" != 401 ]; then
+    echo "Fehler: Ein ungueltiger OIDC-Callback muss ueber den Web-Proxy mit HTTP 401 enden." >&2
+    exit 1
+fi
+
+antiforgery_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    "http://localhost:5173/auth/antiforgery-token")
+if [ "$antiforgery_status" != 200 ]; then
+    echo "Fehler: Der Anti-Forgery-Endpunkt muss ueber den Web-Proxy erreichbar sein." >&2
+    exit 1
+fi
+
+if ! docker compose config --format json |
+    python3 -c 'import json,sys; sys.exit(bool(json.load(sys.stdin)["services"]["verwaltung-api"].get("ports")))'; then
+    echo "Fehler: Der Verwaltungs-Backend-Port ist auf dem Host veroeffentlicht." >&2
+    exit 1
+fi
 
 docker compose exec -T db sh -eu -c '
     check_connection() {
