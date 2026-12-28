@@ -22,10 +22,44 @@ if [ "$session_status" != 401 ]; then
     exit 1
 fi
 
-callback_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+callback_tmpdir=$(mktemp -d)
+trap 'rm -f "$callback_tmpdir/headers" "$callback_tmpdir/cookies"; rmdir "$callback_tmpdir"' 0
+callback_status=$(curl --silent --show-error --output /dev/null --dump-header "$callback_tmpdir/headers" \
+    --cookie-jar "$callback_tmpdir/cookies" --write-out '%{http_code}' \
     "http://localhost:5173/auth/signin-oidc?error=access_denied&state=invalid")
-if [ "$callback_status" != 401 ]; then
-    echo "Fehler: Ein ungueltiger OIDC-Callback muss ueber den Web-Proxy mit HTTP 401 enden." >&2
+if [ "$callback_status" != 302 ]; then
+    echo "Fehler: Ein ungueltiger OIDC-Callback muss HTTP 302 liefern (erhalten: $callback_status)." >&2
+    exit 1
+fi
+
+if ! awk '
+    {
+        sub(/\r$/, "")
+        if (tolower($0) ~ /^location:/) {
+            count++
+            value = substr($0, index($0, ":") + 1)
+            sub(/^[ \t]*/, "", value)
+            if (value == "/?authError=callback") valid++
+        }
+    }
+    END { exit !(count == 1 && valid == 1) }
+' "$callback_tmpdir/headers"; then
+    echo "Fehler: Der Callback muss exakt auf /?authError=callback weiterleiten." >&2
+    exit 1
+fi
+
+if awk '
+    tolower($0) ~ /^set-cookie:[ \t]*savary[.]verwaltung[.]session=/ { found = 1 }
+    END { exit !found }
+' "$callback_tmpdir/headers"; then
+    echo "Fehler: Der ungueltige Callback darf kein Verwaltungs-Sitzungscookie setzen." >&2
+    exit 1
+fi
+
+session_status=$(curl --silent --show-error --output /dev/null --cookie "$callback_tmpdir/cookies" \
+    --write-out '%{http_code}' "http://localhost:5173/auth/session")
+if [ "$session_status" != 401 ]; then
+    echo "Fehler: Nach dem ungueltigen Callback muss /auth/session HTTP 401 liefern (erhalten: $session_status)." >&2
     exit 1
 fi
 

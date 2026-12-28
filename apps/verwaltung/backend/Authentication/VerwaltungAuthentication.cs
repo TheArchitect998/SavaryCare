@@ -74,6 +74,15 @@ public static class VerwaltungAuthentication
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     return Task.CompletedTask;
                 };
+                options.Events.OnCheckSlidingExpiration = context =>
+                {
+                    if (string.Equals(context.Request.Path.Value, "/auth/session", StringComparison.Ordinal))
+                    {
+                        context.ShouldRenew = false;
+                    }
+
+                    return Task.CompletedTask;
+                };
             })
             .AddOpenIdConnect(AuthenticationConstants.OpenIdConnectScheme, options =>
             {
@@ -112,21 +121,37 @@ public static class VerwaltungAuthentication
                 {
                     OnRedirectToIdentityProvider = async context =>
                     {
-                        var discovery = await GetDiscoveryConfigurationAsync(
-                            context.Options,
-                            context.HttpContext.RequestAborted);
+                        OpenIdConnectConfiguration discovery;
+                        try
+                        {
+                            discovery = await GetDiscoveryConfigurationAsync(
+                                context.Options,
+                                context.HttpContext.RequestAborted);
+                        }
+                        catch (HttpRequestException)
+                        {
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+                            context.HandleResponse();
+                            return;
+                        }
+                        catch (TaskCanceledException) when (
+                            !context.HttpContext.RequestAborted.IsCancellationRequested)
+                        {
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+                            context.HandleResponse();
+                            return;
+                        }
+
                         if (!string.Equals(discovery.Issuer, oidcSettings.Issuer, StringComparison.Ordinal))
                         {
-                            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                            await context.Response.WriteAsync("Der konfigurierte OIDC-Issuer stimmt nicht mit der Discovery ueberein.");
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
                             context.HandleResponse();
                             return;
                         }
 
                         if (string.IsNullOrEmpty(discovery.EndSessionEndpoint))
                         {
-                            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                            await context.Response.WriteAsync("Der OIDC-Anbieter stellt keinen Logout-Endpunkt bereit.");
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
                             context.HandleResponse();
                             return;
                         }
@@ -141,14 +166,31 @@ public static class VerwaltungAuthentication
                     },
                     OnRedirectToIdentityProviderForSignOut = async context =>
                     {
-                        var discovery = await GetDiscoveryConfigurationAsync(
-                            context.Options,
-                            context.HttpContext.RequestAborted);
+                        OpenIdConnectConfiguration discovery;
+                        try
+                        {
+                            discovery = await GetDiscoveryConfigurationAsync(
+                                context.Options,
+                                context.HttpContext.RequestAborted);
+                        }
+                        catch (HttpRequestException)
+                        {
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+                            context.HandleResponse();
+                            return;
+                        }
+                        catch (TaskCanceledException) when (
+                            !context.HttpContext.RequestAborted.IsCancellationRequested)
+                        {
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+                            context.HandleResponse();
+                            return;
+                        }
+
                         if (!string.Equals(discovery.Issuer, oidcSettings.Issuer, StringComparison.Ordinal) ||
                             string.IsNullOrEmpty(discovery.EndSessionEndpoint))
                         {
-                            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                            await context.Response.WriteAsync("Die OIDC-Abmeldung ist nicht verfuegbar.");
+                            context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
                             context.HandleResponse();
                         }
                     },
@@ -194,17 +236,17 @@ public static class VerwaltungAuthentication
                                 .ToString(CultureInfo.InvariantCulture);
                         return Task.CompletedTask;
                     },
-                    OnRemoteFailure = async context =>
+                    OnRemoteFailure = context =>
                     {
-                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        await context.Response.WriteAsync("Die OIDC-Anmeldung wurde abgebrochen oder konnte nicht bestaetigt werden.");
+                        context.Response.Redirect(AuthenticationConstants.CallbackErrorRedirectUri);
                         context.HandleResponse();
+                        return Task.CompletedTask;
                     },
-                    OnAuthenticationFailed = async context =>
+                    OnAuthenticationFailed = context =>
                     {
-                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        await context.Response.WriteAsync("Die OIDC-Anmeldung konnte nicht bestaetigt werden.");
+                        context.Response.Redirect(AuthenticationConstants.CallbackErrorRedirectUri);
                         context.HandleResponse();
+                        return Task.CompletedTask;
                     }
                 };
             });

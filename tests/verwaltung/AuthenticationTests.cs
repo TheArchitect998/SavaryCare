@@ -12,11 +12,13 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.WebUtilities;
+using Npgsql;
 using Savary.Verwaltung.Authentication;
 using Xunit;
 
@@ -50,11 +52,13 @@ public class AuthenticationTests
         Assert.DoesNotContain("synthetic-user", sessionCookie, StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic-access-token", sessionCookie, StringComparison.Ordinal);
         Assert.True(fixture.Provider.TokenRequestHadCodeVerifier);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/auth/session")).StatusCode);
+        var sessionResponse = await client.GetAsync("/auth/session");
+        Assert.Equal(HttpStatusCode.OK, sessionResponse.StatusCode);
+        Assert.True(sessionResponse.Headers.CacheControl!.NoStore);
     }
 
     [Fact]
-    public async Task Login_rejects_discovery_with_a_different_issuer()
+    public async Task Login_redirects_to_a_fixed_error_code_when_discovery_has_a_different_issuer()
     {
         await using var fixture = CreateFixture();
         using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
@@ -62,8 +66,34 @@ public class AuthenticationTests
 
         var response = await client.GetAsync("/auth/login");
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Null(response.Headers.Location);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?authError=provider-unavailable", response.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task Login_redirects_to_a_fixed_error_code_when_provider_is_unavailable()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        fixture.Provider.DiscoveryUnavailable = true;
+
+        var response = await client.GetAsync("/auth/login");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?authError=provider-unavailable", response.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task Login_redirects_to_a_fixed_error_code_when_provider_times_out()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        fixture.Provider.DiscoveryTimesOut = true;
+
+        var response = await client.GetAsync("/auth/login");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?authError=provider-unavailable", response.Headers.Location!.ToString());
     }
 
     [Fact]
@@ -76,7 +106,7 @@ public class AuthenticationTests
 
         var response = await client.GetAsync($"/auth/signin-oidc?code=test-code&state={Uri.EscapeDataString(state + "invalid")}");
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCallbackErrorRedirect(response);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
     }
 
@@ -91,7 +121,7 @@ public class AuthenticationTests
 
         var response = await CallbackAsync(client, query["state"].ToString());
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCallbackErrorRedirect(response);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
     }
 
@@ -106,7 +136,7 @@ public class AuthenticationTests
 
         var response = await CallbackAsync(client, state);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCallbackErrorRedirect(response);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
     }
 
@@ -121,7 +151,7 @@ public class AuthenticationTests
 
         var response = await CallbackAsync(client, state);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCallbackErrorRedirect(response);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
     }
 
@@ -134,9 +164,10 @@ public class AuthenticationTests
         var state = QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
 
         var response = await client.GetAsync(
-            $"/auth/signin-oidc?error=access_denied&state={Uri.EscapeDataString(state)}");
+            $"/auth/signin-oidc?error=access_denied&error_description=private-provider-message&state={Uri.EscapeDataString(state)}");
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCallbackErrorRedirect(response);
+        Assert.DoesNotContain("private-provider-message", response.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
     }
 
@@ -156,7 +187,98 @@ public class AuthenticationTests
     }
 
     [Fact]
-    public async Task Logout_clears_local_session_and_redirects_to_the_provider()
+    public async Task Callback_ticket_store_failure_redirects_without_authenticating_and_logs_no_database_details()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var challenge = await StartLoginAsync(client, fixture.Provider);
+        var state = QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
+        fixture.TicketStore.FailStore = true;
+
+        var response = await CallbackAsync(client, state);
+
+        AssertCallbackErrorRedirect(response);
+        Assert.Contains(
+            response.Headers.GetValues("Set-Cookie"),
+            cookie => cookie.StartsWith("Savary.Verwaltung.Session=;", StringComparison.Ordinal));
+        fixture.TicketStore.FailStore = false;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
+        AssertDatabaseFailureLoggedWithoutDetails(fixture, "callback");
+    }
+
+    [Fact]
+    public async Task Session_endpoint_returns_unavailable_when_ticket_store_is_down()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var challenge = await StartLoginAsync(client, fixture.Provider);
+        var state = QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
+        await CompleteLoginAsync(client, fixture.Provider, state);
+        fixture.TicketStore.FailRetrieve = true;
+
+        var response = await client.GetAsync("/auth/session");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Null(response.Headers.Location);
+        AssertDatabaseFailureLoggedWithoutDetails(fixture, "session");
+    }
+
+    [Fact]
+    public async Task Logout_clears_the_browser_cookie_and_does_not_redirect_to_provider_if_ticket_removal_fails()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var challenge = await StartLoginAsync(client, fixture.Provider);
+        var state = QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
+        await CompleteLoginAsync(client, fixture.Provider, state);
+        var tokenResponse = await client.GetAsync("/auth/antiforgery-token");
+        var token = JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync())
+            .RootElement.GetProperty("requestToken").GetString();
+        fixture.TicketStore.FailRemove = true;
+
+        using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/auth/logout")
+        {
+            Content = new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", token!)
+            ])
+        };
+        var response = await client.SendAsync(logoutRequest);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?authError=session-unavailable", response.Headers.Location!.ToString());
+        Assert.Contains(
+            response.Headers.GetValues("Set-Cookie"),
+            cookie => cookie.StartsWith("Savary.Verwaltung.Session=;", StringComparison.Ordinal));
+        fixture.TicketStore.FailRemove = false;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
+        AssertDatabaseFailureLoggedWithoutDetails(fixture, "logout");
+    }
+
+    [Fact]
+    public async Task Session_checks_do_not_extend_the_idle_timeout()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var challenge = await StartLoginAsync(client, fixture.Provider);
+        var state = QueryHelpers.ParseQuery(challenge.Query)["state"].ToString();
+        await CompleteLoginAsync(client, fixture.Provider, state);
+        var originalExpiry = fixture.TicketStore.LatestExpiry;
+
+        fixture.TimeProvider.Advance(TimeSpan.FromMinutes(8));
+        var sessionResponse = await client.GetAsync("/auth/session");
+
+        Assert.Equal(HttpStatusCode.OK, sessionResponse.StatusCode);
+        Assert.Equal(originalExpiry, fixture.TicketStore.LatestExpiry);
+        Assert.False(sessionResponse.Headers.Contains("Set-Cookie"));
+
+        fixture.TimeProvider.Advance(TimeSpan.FromMinutes(8));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_form_token_clears_local_session_and_redirects_to_the_provider()
     {
         await using var fixture = CreateFixture();
         using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
@@ -168,8 +290,13 @@ public class AuthenticationTests
         var token = JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync())
             .RootElement.GetProperty("requestToken").GetString();
         Assert.NotNull(token);
-        using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/auth/logout");
-        logoutRequest.Headers.Add("X-Savary-Antiforgery", token);
+        using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/auth/logout")
+        {
+            Content = new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", token!)
+            ])
+        };
         var logoutResponse = await client.SendAsync(logoutRequest);
 
         Assert.Equal(HttpStatusCode.Redirect, logoutResponse.StatusCode);
@@ -177,6 +304,19 @@ public class AuthenticationTests
         var logoutQuery = QueryHelpers.ParseQuery(logoutResponse.Headers.Location.Query);
         Assert.Equal("http://localhost/auth/signout-callback-oidc", logoutQuery["post_logout_redirect_uri"]);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/auth/session")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Authentication_responses_are_not_cacheable()
+    {
+        await using var fixture = CreateFixture();
+        using var client = fixture.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var loginResponse = await client.GetAsync("/auth/login");
+        var tokenResponse = await client.GetAsync("/auth/antiforgery-token");
+
+        Assert.True(loginResponse.Headers.CacheControl!.NoStore);
+        Assert.True(tokenResponse.Headers.CacheControl!.NoStore);
     }
 
     [Fact]
@@ -232,11 +372,26 @@ public class AuthenticationTests
     private static Task<HttpResponseMessage> CallbackAsync(HttpClient client, string state) =>
         client.GetAsync($"/auth/signin-oidc?code=test-code&state={Uri.EscapeDataString(state)}");
 
+    private static void AssertCallbackErrorRedirect(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?authError=callback", response.Headers.Location!.ToString());
+    }
+
+    private static void AssertDatabaseFailureLoggedWithoutDetails(TestFixture fixture, string operation)
+    {
+        var entries = string.Join(Environment.NewLine, fixture.LoggerProvider.Messages);
+        Assert.Contains(operation, entries, StringComparison.Ordinal);
+        Assert.Contains(nameof(NpgsqlException), entries, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-secret database detail", entries, StringComparison.Ordinal);
+    }
+
     private static TestFixture CreateFixture()
     {
         var timeProvider = new MutableTimeProvider(DateTimeOffset.UtcNow);
         var provider = new TestOidcProvider(timeProvider);
         var ticketStore = new MemoryTicketStore(timeProvider);
+        var loggerProvider = new CapturingLoggerProvider();
         var keyRingPath = Path.Combine(Path.GetTempPath(), "Savary.Tests", Guid.NewGuid().ToString("N"));
         var app = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -255,12 +410,12 @@ public class AuthenticationTests
                 }));
             builder.ConfigureTestServices(services =>
             {
+                services.AddLogging(logging => logging.AddProvider(loggerProvider));
                 services.AddSingleton<TimeProvider>(timeProvider);
                 services.AddSingleton<ITicketStore>(ticketStore);
                 services.PostConfigure<OpenIdConnectOptions>(OidcScheme, options =>
                 {
-                    options.ConfigurationManager =
-                        new StaticConfigurationManager<OpenIdConnectConfiguration>(provider.Configuration);
+                    options.ConfigurationManager = new TestConfigurationManager(provider);
                     options.Backchannel = new HttpClient(provider);
                     options.TokenValidationParameters.ValidIssuer = Issuer;
                     options.TokenValidationParameters.ValidAudience = ClientId;
@@ -268,13 +423,15 @@ public class AuthenticationTests
             });
         });
 
-        return new TestFixture(app, provider, ticketStore, keyRingPath);
+        return new TestFixture(app, provider, ticketStore, timeProvider, loggerProvider, keyRingPath);
     }
 
     private sealed record TestFixture(
         WebApplicationFactory<Program> App,
         TestOidcProvider Provider,
         MemoryTicketStore TicketStore,
+        MutableTimeProvider TimeProvider,
+        CapturingLoggerProvider LoggerProvider,
         string KeyRingPath) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
@@ -292,15 +449,27 @@ public class AuthenticationTests
         private DateTimeOffset now = initial;
 
         public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan by) => now = now.Add(by);
     }
 
     private sealed class MemoryTicketStore(TimeProvider timeProvider) : ITicketStore
     {
         private readonly ConcurrentDictionary<string, (byte[] Ticket, DateTimeOffset ExpiresAt)> tickets = new();
+        public DateTimeOffset? LatestExpiry { get; private set; }
+        public bool FailStore { get; set; }
+        public bool FailRetrieve { get; set; }
+        public bool FailRemove { get; set; }
 
         public Task<string> StoreAsync(AuthenticationTicket ticket)
         {
+            if (FailStore)
+            {
+                return Task.FromException<string>(DatabaseFailure());
+            }
+
             var expiresAt = SessionTicketExpiry.Limit(ticket, timeProvider.GetUtcNow());
+            LatestExpiry = expiresAt;
             var key = Guid.NewGuid().ToString("N");
             tickets[key] = (TicketSerializer.Default.Serialize(ticket), expiresAt);
             return Task.FromResult(key);
@@ -309,6 +478,7 @@ public class AuthenticationTests
         public Task RenewAsync(string key, AuthenticationTicket ticket)
         {
             var expiresAt = SessionTicketExpiry.Limit(ticket, timeProvider.GetUtcNow());
+            LatestExpiry = expiresAt;
             if (tickets.ContainsKey(key))
             {
                 tickets[key] = (TicketSerializer.Default.Serialize(ticket), expiresAt);
@@ -319,6 +489,11 @@ public class AuthenticationTests
 
         public Task<AuthenticationTicket?> RetrieveAsync(string key)
         {
+            if (FailRetrieve)
+            {
+                return Task.FromException<AuthenticationTicket?>(DatabaseFailure());
+            }
+
             if (!tickets.TryGetValue(key, out var stored))
             {
                 return Task.FromResult<AuthenticationTicket?>(null);
@@ -335,9 +510,17 @@ public class AuthenticationTests
 
         public Task RemoveAsync(string key)
         {
+            if (FailRemove)
+            {
+                return Task.FromException(DatabaseFailure());
+            }
+
             tickets.TryRemove(key, out _);
             return Task.CompletedTask;
         }
+
+        private static NpgsqlException DatabaseFailure() =>
+            new("synthetic-secret database detail");
 
         public void ExpireAll()
         {
@@ -354,6 +537,8 @@ public class AuthenticationTests
         public string? NonceOverride { get; set; }
         public string TokenIssuer { get; set; } = Issuer;
         public string DiscoveryIssuer { get; set; } = Issuer;
+        public bool DiscoveryUnavailable { get; set; }
+        public bool DiscoveryTimesOut { get; set; }
         public TimeSpan AuthenticationTimeOffset { get; set; }
         public bool TokenRequestHadCodeVerifier { get; private set; }
         public RsaSecurityKey RsaKey { get; } = new(RSA.Create(2048));
@@ -409,6 +594,60 @@ public class AuthenticationTests
                 }), Encoding.UTF8, "application/json")
             };
             return response;
+        }
+    }
+
+    private sealed class TestConfigurationManager(TestOidcProvider provider)
+        : IConfigurationManager<OpenIdConnectConfiguration>
+    {
+        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancel)
+        {
+            if (provider.DiscoveryUnavailable)
+            {
+                return Task.FromException<OpenIdConnectConfiguration>(
+                    new HttpRequestException("private-provider-message"));
+            }
+            if (provider.DiscoveryTimesOut)
+            {
+                return Task.FromException<OpenIdConnectConfiguration>(
+                    new TaskCanceledException("private-provider-timeout"));
+            }
+
+            return Task.FromResult(provider.Configuration);
+        }
+
+        public void RequestRefresh()
+        {
+        }
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> messages = new();
+
+        public IReadOnlyCollection<string> Messages => messages.ToArray();
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(messages);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(ConcurrentQueue<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                messages.Enqueue(formatter(state, null));
+            }
         }
     }
 }
