@@ -9,10 +9,23 @@ public static class VerwaltungAuthenticationEndpoints
     {
         var authentication = endpoints.MapGroup("/auth");
 
-        authentication.MapGet("/login", () =>
-            Results.Challenge(
-                new AuthenticationProperties { RedirectUri = "/" },
-                [AuthenticationConstants.OpenIdConnectScheme]));
+        authentication.MapGet("/login", async (HttpContext context) =>
+        {
+            try
+            {
+                await context.ChallengeAsync(
+                    AuthenticationConstants.OpenIdConnectScheme,
+                    new AuthenticationProperties { RedirectUri = "/" });
+            }
+            catch (HttpRequestException)
+            {
+                context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+            }
+            catch (TaskCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                context.Response.Redirect(AuthenticationConstants.ProviderUnavailableRedirectUri);
+            }
+        });
 
         authentication.MapGet("/antiforgery-token", (HttpContext context, IAntiforgery antiforgery) =>
         {

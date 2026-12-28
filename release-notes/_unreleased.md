@@ -1,14 +1,15 @@
 # Noch nicht veröffentlicht
 
-Branch: `feature/verwaltung-oidc-anmeldung`. Issue: nicht angegeben.
+Branch: `feature/verwaltung-anmeldeoberflaeche`. Issue: nicht angegeben.
 
 ## Für Anwender
 
 - Noch keine nutzbaren Pflege- oder Verwaltungsfunktionen.
-- Die Verwaltung kann die Anmeldung über die lokale Pocket-ID-Testinstanz
-  starten und beendet bei der Abmeldung auch die Sitzung beim Anbieter.
-- Eine Anmeldeoberfläche und fachliche Funktionen sind weiterhin nicht
-  enthalten.
+- An- und Abmeldung sind über die Verwaltungsoberfläche möglich. Beim
+  Abmelden wird auch die Sitzung beim Anmeldedienst beendet.
+- Die Anmeldeoberfläche zeigt den Sitzungsstatus. Nach längerer Inaktivität,
+  einem Sitzungsablauf oder einer fehlgeschlagenen Anmeldung erscheint eine
+  verständliche Meldung.
 
 ## Für Betreiber
 
@@ -28,6 +29,13 @@ Branch: `feature/verwaltung-oidc-anmeldung`. Issue: nicht angegeben.
 - OIDC Authorization Code mit PKCE, serverseitiger PostgreSQL-Sitzung,
   Data-Protection-Schlüsselring, Anti-Forgery-Logout und Provider-Abmeldung
   für die Verwaltung ergänzt.
+- Verwaltungs-Anmeldeoberfläche mit regelmäßiger, nicht
+  sitzungsverlängernder Statusprüfung, sicherem Formular-Logout und Schutz vor
+  zwischengespeicherten Authentifizierungszuständen ergänzt.
+- Authentifizierungsantworten werden nicht zwischengespeichert; Callback- und
+  Provider-Ausfälle leiten mit festen lokalen Fehlercodes zur Oberfläche.
+- Bei Ausfall des Sitzungsspeichers wird keine Anmeldung bestätigt; Status-
+  und Abmeldeversuche enden kontrolliert und ohne Geheimnisse in den Logs.
 - Der Verwaltungs-Backend-Port wird nicht auf dem Host veröffentlicht;
   Anmeldung und Health-Prüfungen laufen über den Verwaltungs-Web-Proxy.
 - Keine Rollen oder Fachfunktionen ergänzt.
@@ -40,3 +48,6 @@ Branch: `feature/verwaltung-oidc-anmeldung`. Issue: nicht angegeben.
   Callback- und Logout-Callback-URL anlegen, Re-Authentifizierung aktivieren
   und Client-ID sowie Secret lokal konfigurieren; Screenshots: Pocket-ID-
   Client-Einstellungen ohne Secret.
+- Anwender; Anmeldung und Abmeldung in der Verwaltung; Ablauf: Anmeldestatus
+  prüfen, beim Anbieter anmelden und über die Oberfläche abmelden; Screenshots:
+  Anmeldeoberfläche im angemeldeten und abgemeldeten Zustand.

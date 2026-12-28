@@ -1,6 +1,6 @@
 # ADR 0002: OIDC-Anmeldung mit Pocket ID fuer die Entwicklung
 
-Status: Entwurf; Schritt 1 freigegeben, Schritt 2 umgesetzt
+Status: Entwurf; Schritt 1 freigegeben, Schritte 2 und 3 umgesetzt
 
 ## Kontext
 
@@ -82,6 +82,18 @@ Sicherheitskonzept entschieden.
   erneute Anmeldung an. Das Backend prueft den `auth_time`-Claim gegen den
   Anmeldebeginn; fehlender oder veralteter `auth_time` wird abgelehnt. Eine
   abgelaufene Verwaltungs-Sitzung startet keine automatische Anmeldung.
+- `GET /auth/session` meldet den Sitzungsstatus, verlaengert aber nicht die
+  Leerlaufzeit. Die Verwaltungsoberflaeche fragt den Status im offenen Tab
+  regelmaessig sowie nach Rueckkehr in den Tab oder aus dem Browser-Cache ab.
+- Antworten unter `/auth` setzen `Cache-Control: no-store`; die Oberflaeche
+  behandelt eine `401` von `/auth/session` als nicht angemeldet.
+- Ist der PostgreSQL-Sitzungsspeicher nicht verfuegbar, wird eine Anmeldung
+  beim Callback mit dem festen Fehlercode `callback` beendet, ohne ein
+  Sitzungscookie auszustellen. `/auth/session` antwortet mit `503`; bei einem
+  fehlgeschlagenen Logout wird das Browser-Sitzungscookie geloescht und mit
+  dem festen Code `session-unavailable` zur Oberflaeche umgeleitet. Protokolle
+  enthalten nur Operation und Ausnahmetyp, nicht die Ausnahme- oder
+  Verbindungsdetails.
 - Pocket ID v3.0.0 verarbeitet `max_age` und liefert `auth_time`. Die
   Nichtkonformitaet wurde in [Pocket-ID-Issue #1514](https://github.com/pocket-id/pocket-id/issues/1514)
   erfasst und mit [Pull Request #1520](https://github.com/pocket-id/pocket-id/pull/1520)
@@ -105,9 +117,10 @@ Sicherheitskonzept entschieden.
   Nonce-Pruefung; Abmeldung wird zusaetzlich mit Anti-Forgery-Schutz
   abgesichert.
 - Ein Anti-Forgery-Token wird ueber `GET /auth/antiforgery-token` bereitgestellt
-  und beim Logout im Header `X-Savary-Antiforgery` uebermittelt.
+  und beim Logout im Formularfeld `__RequestVerificationToken` uebermittelt.
 - Abmeldung erfolgt nur ueber `POST /auth/logout` und einen gueltigen
-  Anti-Forgery-Token.
+  Anti-Forgery-Token. Die Oberflaeche sendet diesen als natives Formular, damit
+  der Browser der Weiterleitung zur Anbieterabmeldung folgen kann.
   Der lokale Sessioneintrag wird geloescht, bevor der OIDC-Anbieter die
   Browser-Abmeldung beenden kann.
 - Der Browser erhaelt nach der Abmeldung kein neues authentifiziertes
@@ -152,6 +165,14 @@ Sicherheitskonzept entschieden.
   `http://localhost:5173/auth/signin-oidc`; die Logout-Callback-URL lautet
   `http://localhost:5173/auth/signout-callback-oidc`. Beide Pfade werden vom
   Verwaltungs-Web-Proxy an das Backend weitergeleitet.
+- Callback-Fehler leiten mit dem festen lokalen Fehlercode `callback` zur
+  Verwaltungsoberflaeche zurueck. Nicht verfuegbare OIDC-Discovery oder
+  fehlende Provider-Endpunkte verwenden den festen Code
+  `provider-unavailable`. Provider-Fehlertexte werden nicht in die URL
+  uebernommen.
+- Schritt 3 ergaenzt die Verwaltungs-Anmeldeoberflaeche mit Sitzungsstatus,
+  Anmelden und Abmelden. Die Oberflaeche enthaelt weiterhin keine Rollen oder
+  Fachfunktionen.
 - Die Pocket-ID-Client-ID und das Client-Secret werden lokal in `.env`
   hinterlegt. Das Secret wird nicht eingecheckt. Die Compose-Umgebung
   veroeffentlicht den Verwaltungs-Backend-Port nicht.
