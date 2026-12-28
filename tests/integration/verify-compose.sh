@@ -22,10 +22,10 @@ if [ "$session_status" != 401 ]; then
     exit 1
 fi
 
-callback_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+callback_response=$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' \
     "http://localhost:5173/auth/signin-oidc?error=access_denied&state=invalid")
-if [ "$callback_status" != 401 ]; then
-    echo "Fehler: Ein ungueltiger OIDC-Callback muss ueber den Web-Proxy mit HTTP 401 enden." >&2
+if [ "$callback_response" != "302 http://localhost:5173/?authError=callback" ]; then
+    echo "Fehler: Ein ungueltiger OIDC-Callback muss ueber den Web-Proxy zum lokalen Callback-Fehler weiterleiten." >&2
     exit 1
 fi
 
