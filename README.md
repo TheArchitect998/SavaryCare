@@ -135,6 +135,8 @@ npm ci
 npm run build
 npm test
 sh tests/integration/verify-compose.sh
+npx playwright install chromium
+npm run test:passkey-e2e
 ```
 
 Die .NET-Tests prüfen den OIDC-Login-, Sitzungs- und Logout-Ablauf mit einem
@@ -146,6 +148,19 @@ Datenbanktrennung. Eine echte Anmeldung ist ohne manuell angelegten
 Pocket-ID-Client und Passkey nicht Teil der automatisierten Prüfung.
 Die Auswahl und Grenzen des Grundgerüsts stehen in der
 [Architekturentscheidung](docs/architecture/0001-grundgeruest.md).
+
+Der Passkey-Browsertest verwendet Chromium mit einem virtuellen Authenticator
+und eine eigene Compose-Projektkennung (`savary-passkey-e2e`) mit eigenen
+Volumes. Er nutzt die dedizierten Loopback-Ports 21411, 25173, 25174 und
+28082; sind diese belegt, bricht der Start vor Änderungen an Containern ab.
+Beim Aufräumen werden ausschließlich Container und Volumes dieses
+E2E-Projekts entfernt. API-Schlüssel, Client-Secret, Datenbankpasswörter und
+Testdaten werden pro Lauf synthetisch erzeugt und nicht in Dateien abgelegt.
+Der Test prüft auch den fehlenden Passkey und die am Pocket-ID-Client
+aktivierte Re-Authentifizierung. Für die lokale Ausführung wird Docker Compose
+ab Version 2.24 benötigt. CI installiert Chromium und führt den Test auf
+amd64 und arm64 aus; Traces, Videos, Screenshots und Testberichte werden nicht
+als Artefakte hochgeladen.
 
 ### Automatische Prüfungen
 
@@ -161,8 +176,9 @@ Frontend-Startseiten, die Verwaltungs-Authentifizierungs-Proxy-Strecke und
 die Datenbanktrennung. Der Verwaltungs-Backend-Port darf nicht auf dem Host
 veröffentlicht sein.
 Die mit `npm run build` erzeugten statischen Bundles werden gebaut, aber
-nicht ausgeliefert oder im Browser ausgeführt. Die Prüfung umfasst keine Bedienbarkeit oder Barrierefreiheit, keine echten
-Passkey-Anmeldungen, keine fachlichen Berechtigungen und keine
+nicht ausgeliefert. Der Passkey-Browsertest prüft nur den beschriebenen
+synthetischen lokalen OIDC-Ablauf. Die Prüfungen umfassen keine allgemeine
+Bedienbarkeit oder Barrierefreiheit, keine fachlichen Berechtigungen und keine
 Produktivbereitschaft. Das PostgreSQL-Image wird
 bezogen, nicht selbst gebaut. Ob beide Runner-Läufe tatsächlich erfolgreich
 waren, ist im jeweiligen GitHub-Actions-Lauf zu sehen.

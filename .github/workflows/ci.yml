@@ -166,6 +166,12 @@ jobs:
           done
           sh tests/integration/verify-compose.sh
 
+      - name: Chromium für Passkey-Browsertest installieren
+        run: npx playwright install --with-deps chromium
+
+      - name: Passkey-Browsertest ausführen
+        run: npm run test:passkey-e2e
+
       - name: Compose-Testumgebung entfernen
         if: ${{ always() && steps.credentials.outcome == 'success' }}
         run: docker compose down --volumes

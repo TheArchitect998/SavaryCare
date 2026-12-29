@@ -7,9 +7,11 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces",
-    "test": "npm run test --workspaces"
+    "test": "npm run test --workspaces",
+    "test:passkey-e2e": "node tests/integration/run-passkey-e2e.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

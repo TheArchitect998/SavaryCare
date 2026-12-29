@@ -183,9 +183,24 @@ Sicherheitskonzept entschieden.
 - Die HTTP-Ausnahme gilt nur fuer lokale Compose-Verbindungen zum
   Pocket-ID-Issuer und zum Verwaltungs-Backend. Produktivbetrieb und VPN
   brauchen TLS und freigegebene OIDC-Adressen.
-- Der virtuelle Playwright-Authenticator kann fuer Passkey-Tests verwendet
-  werden. Eine echte Passkey-Anmeldung mit manuell angelegtem Pocket-ID-Client
-  ist nicht Teil der automatisierten CI-Pruefung.
+- Ein isoliertes Compose-Projekt `savary-passkey-e2e` richtet den
+  Pocket-ID-Client und einen synthetischen Benutzer pro Lauf ueber die
+  dokumentierte Pocket-ID-API ein. Der `STATIC_API_KEY` wird nur zur Laufzeit
+  erzeugt und an dieses Testprojekt uebergeben; er wird weder in `.env`
+  geschrieben noch in das regulaere Entwicklungsprojekt eingebunden.
+- Der E2E-Testclient muss `requiresReauthentication` aktiviert haben. Der
+  Test liest diese Einstellung nach dem Anlegen erneut ueber die API aus und
+  bricht ab, wenn Pocket ID sie nicht bestaetigt.
+- Ein Chromium-Browsertest verwendet den virtuellen Playwright-Authenticator
+  fuer Passkey-Registrierung, Anmeldung, Abmeldung und erneute Passkey-Abfrage.
+  Ein Negativfall startet ohne registrierten Passkey und prueft, dass keine
+  Verwaltungs-Sitzung entsteht.
+- Das E2E-Projekt verwendet eigene Compose-Volumes und die Loopback-Ports
+  21411, 25173, 25174 und 28082. Ein belegter Port fuehrt vor dem Start zu
+  einem Fehler; das Aufraeumen nennt ausschliesslich das E2E-Projekt und
+  entfernt keine Entwicklungs-Volumes.
+- Playwright ist mit einer festen Version gepinnt. Traces, Videos,
+  Screenshots und Testberichte werden nicht als CI-Artefakte hochgeladen.
 
 ## Pruefplan
 
@@ -203,7 +218,11 @@ Sicherheitskonzept entschieden.
   Endpunkte ueber die Verwaltungs-Web-Origin und dass der Verwaltungs-
   Backend-Port nicht veroeffentlicht ist. OIDC-Redirect-Parameter pruefen
   die .NET-Tests mit einem synthetischen Provider.
-- Eine echte Anmeldung benoetigt einen manuell eingerichteten Pocket-ID-Client
-  und Passkey und ist nicht Teil der automatisierten Pruefung.
-- Noch nicht in CI testbar: eine echte Passkey-Anmeldung mit einem in Pocket ID
-  manuell angelegten Client und dem virtuellen Playwright-Authenticator.
+- Der E2E-Browsertest provisioniert Client und Benutzer ueber die
+  dokumentierte Pocket-ID-API mit Laufzeit-Secrets und prueft
+  `requiresReauthentication` explizit.
+- Der virtuelle Authenticator prueft in Chromium auf amd64 und arm64
+  Passkey-Registrierung, Anmeldung, Abmeldung und erneute Passkey-Abfrage.
+- Ohne registrierten Passkey darf `/auth/session` keine Sitzung bestaetigen.
+- CI laedt keine Traces, Videos, Screenshots oder Testberichte als Artefakte
+  hoch.

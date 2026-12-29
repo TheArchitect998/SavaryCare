@@ -1,0 +1,23 @@
+services:
+  pocket-id:
+    environment:
+      APP_URL: http://localhost:21411
+      STATIC_API_KEY: ${POCKET_ID_STATIC_API_KEY:?POCKET_ID_STATIC_API_KEY must be generated at runtime}
+    ports: !override
+      - "127.0.0.1:21411:1411"
+
+  pflegedoku-api:
+    ports: !override
+      - "127.0.0.1:28082:8080"
+
+  verwaltung-api:
+    environment:
+      Authentication__Oidc__Issuer: http://localhost:21411
+
+  verwaltung-web:
+    ports: !override
+      - "127.0.0.1:25173:5173"
+
+  pflegedoku-web:
+    ports: !override
+      - "127.0.0.1:25174:5173"
